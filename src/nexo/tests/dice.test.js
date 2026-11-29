@@ -75,6 +75,8 @@ test("Face 3 reply cannot check, because the same player immediately continues",
     remaining: 1,
     dice: {
       phase: "move",
+      fullmove: 1,
+      rulesVersion: 2,
       face: 3,
       roller: "w",
       reply: true,

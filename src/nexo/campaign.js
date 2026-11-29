@@ -18,7 +18,7 @@ export function loadCampaign(storage) {
 export function saveCampaign(storage, c) {
   try {
     storage.setItem(CAMPAIGN_KEY, JSON.stringify(c));
-    return JSON.parse(storage.getItem(CAMPAIGN_KEY) || "null")?.seals?.length === c.seals.length;
+    return storage.getItem(CAMPAIGN_KEY) === JSON.stringify(c);
   } catch {
     return false;
   }
@@ -48,3 +48,14 @@ export const WORLD_1_ORDER = [
   { character: "NAIA", variant: "mojado" },
   { character: "IGNIS", variant: "volcan" },
 ];
+
+// Same campaign key as NYX, with strict guards for a live KAIRO victory.
+export function isKairoWin({ prevResult, result, mode, variant, human, started, isAnalysis, historyLength, imported = false }) {
+  return !prevResult && !!result && started === true && !isAnalysis && !imported &&
+    Number.isInteger(historyLength) && historyLength > 0 &&
+    mode === "bot" && variant === "correlativo" && ["w", "b"].includes(human) && result.winner === human;
+}
+export function recruitKairo(c) {
+  if (c.seals.includes("kairo")) return { campaign: c, granted: false };
+  return { campaign: { ...c, seals: [...c.seals, "kairo"], crew: [...new Set([...c.crew, "kairo"])] }, granted: true };
+}

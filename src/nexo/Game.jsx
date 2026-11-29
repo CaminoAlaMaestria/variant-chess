@@ -1,7 +1,8 @@
+import { diceVersion, availableDiceFaces, randomDiceFace } from "./dice-progress.js";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import Cinematic from "./Cinematic.jsx";
-import { INTRO, NYX_SCENE, NYX_TEXT } from "./scenes";
-import { loadCampaign, saveCampaign, isNyxWin, recruitNyx, WORLD_1_ORDER } from "./campaign.js";
+import { INTRO, NYX_SCENE, NYX_TEXT, KAIRO_SCENE, KAIRO_TEXT } from "./scenes";
+import { loadCampaign, saveCampaign, isNyxWin, recruitNyx, isKairoWin, recruitKairo, WORLD_1_ORDER } from "./campaign.js";
 import {
   Swords,
   Activity,
@@ -423,7 +424,7 @@ function App() {
     const current = gameRef.current;
     diceTimer.current = setTimeout(() => {
       if (gameRef.current === current && !current.result) {
-        setGame(rollDice(current, randomFace()));
+        setGame(rollDice(current, randomDiceFace(current)));
         setSelection(null);
         setHint(null);
         playSound(false);
@@ -469,7 +470,7 @@ function App() {
     const timer = setTimeout(async () => {
       try {
         if (game.variant === "azar" && game.dice.phase === "roll") {
-          if (id === requestId.current) setGame(rollDice(game, randomFace()));
+          if (id === requestId.current) setGame(rollDice(game, randomDiceFace(game)));
           return;
         }
         const data = await engineMove(
@@ -541,13 +542,14 @@ function App() {
       clearTimeout(diceTimer.current);
       setRolling(false);
       const fresh = isNyxWin({ prevResult: prevResult.current, result: game.result, mode, variant: game.variant, human });
-      const rec = fresh ? recruitNyx(campaign) : null;
+      const kairo = isKairoWin({ prevResult: prevResult.current, result: game.result, mode, variant: game.variant, human, started, isAnalysis, historyLength: game.history.length });
+      const rec = kairo ? recruitKairo(campaign) : fresh ? recruitNyx(campaign) : null;
       if (rec?.granted) {
         // Save before showing the scene; keep the seal in memory even if storage fails.
         setCampaignSaved(saveCampaign(window.localStorage, rec.campaign));
         setCampaign(rec.campaign);
         setModal(null);
-        setCinema("nyx");
+        setCinema(kairo ? "kairo" : "nyx");
       } else setModal("result");
     }
     prevResult.current = game.result;
@@ -815,6 +817,7 @@ function App() {
     setMobileMenu(false);
   }
   async function evaluatePosition() {
+    if (isDice) return notify("Evaluación numérica de Azar no disponible; consulta el registro de tiradas y el balance material.");
     setEvalBusy(true);
     setAnalysisScore(null);
     try {
@@ -1114,6 +1117,11 @@ function App() {
             <button className="text-button" onClick={() => setCinema("intro")}>
               Ver introducción
             </button>
+            {campaign.crew.includes("kairo") && (
+              <button className="text-button" disabled={activeGame} onClick={() => setCinema("kairo-replay")}>
+                Ver KAIRO presenta a VEGA
+              </button>
+            )}
           </div>
           <div className="variant-selector">
             <button
@@ -1164,6 +1172,7 @@ function App() {
                   <span className="variant-badge">EVOLUCIONADO</span>
                 </div>
                 <p>Encadena jugadas. Cambia el ritmo.</p>
+                {campaign.crew.includes("kairo") && <span className="variant-badge">KAIRO contratado · sellos {campaign.seals.length}/6</span>}
               </div>
               <span className="variant-check">
                 {game.variant === "correlativo" ? (
@@ -1603,6 +1612,13 @@ function App() {
                   </IconButton>
                 </div>
               </div>
+              {isAnalysis && isDice && (
+                <p className="dice-progression">
+                  {diceVersion(game) === 1 ? "Reglas anteriores: dado completo durante toda la partida." :
+                    `Jugada completa ${reviewed?.diceFullmoveAfter || 1} · Caras disponibles: ${availableDiceFaces({diceRulesVersion: 2, diceFullmove: reviewed?.diceFullmoveAfter || 1}).join(", ")}`}
+                  {reviewed && ` · Tirada ${reviewed.diceFace}${reviewed.diceReply ? " · Respuesta forzada" : ""}${reviewed.diceFullmoveBefore ? ` (jugada completa ${reviewed.diceFullmoveBefore})` : ""}`}
+                </p>
+              )}
               {isAnalysis && (
                 <div className="replay-controls">
                   <IconButton
@@ -1823,6 +1839,7 @@ function App() {
               )}
               {isDice && !isAnalysis && (
                 <DiceTray
+                    onNewRules={() => setModal("legacy-dice")}
                   game={game}
                   started={started}
                   myTurn={myTurn}
@@ -2247,7 +2264,7 @@ function App() {
                   </p>
                   <button
                     className="button secondary evaluate-button"
-                    disabled={evalBusy}
+                    disabled={evalBusy || isDice}
                     onClick={evaluatePosition}
                   >
                     {evalBusy ? (
@@ -2287,7 +2304,7 @@ function App() {
                           : isRenacer
                             ? "Evaluación clásica orientativa: no tiene en cuenta las reservas. Puede señalar un mate que una colocación legal evite. No es la ventaja exacta de Renacer."
                             : isDice
-                              ? "Evaluación clásica orientativa. No calcula las probabilidades de futuras tiradas ni las extracciones del dado; no es la ventaja exacta de Azar."
+                              ? "Evaluación numérica de Azar no disponible. Puedes revisar la partida y su balance material; no se muestra una puntuación clásica como si evaluara el dado progresivo."
                               : "Evaluación orientativa de ajedrez clásico. Stockfish no entiende los turnos múltiples; no representa la ventaja real de esta variante."}
                   </p>
                 </section>
@@ -2425,9 +2442,12 @@ function App() {
       )}
       {cinema && (
         <Cinematic
-          {...(cinema === "nyx" ? NYX_SCENE : INTRO)}
+          key={cinema}
+          {...(cinema.startsWith("kairo") ? KAIRO_SCENE : cinema === "nyx" ? NYX_SCENE : INTRO)}
+          initiallyMuted={!sound}
           onDone={() => {
             if (cinema === "nyx") setModal("nyx");
+            if (cinema === "kairo") setModal("kairo");
             setCinema(null);
           }}
         />
@@ -2580,9 +2600,9 @@ function App() {
                   Listo, a jugar <Check size={17} />
                 </button>
               </>
-            ) : modal === "legacy" ? (
+            ) : modal === "legacy" || modal === "legacy-dice" ? (
               <>
-                <span className="eyebrow">EL SUELO ES LAVA · REGLAS NUEVAS</span>
+                <span className="eyebrow">{modal === "legacy-dice" ? "AZAR" : "EL SUELO ES LAVA"} · REGLAS NUEVAS</span>
                 <h2>¿Empezar con las reglas nuevas?</h2>
                 <p>
                   La partida actual se sustituirá. Si quieres conservarla,
@@ -2596,7 +2616,7 @@ function App() {
                     <Download size={16} /> Descargar JSON
                   </button>
                 </div>
-                <button className="button primary full" onClick={() => reset("volcan")}>
+                <button className="button primary full" onClick={() => reset(modal === "legacy-dice" ? "azar" : "volcan")}>
                   Empezar con reglas nuevas
                 </button>
                 <button className="button full" onClick={() => setModal(null)}>
@@ -2630,6 +2650,7 @@ function App() {
                 </div>
                 <Rules
                   legacy={isVolcan && volcanoVersion(game.volcano) === 1}
+                  legacyDice={isDice && diceVersion(game) === 1}
                   variant={modal === "rules" ? game.variant : modal.slice(6)}
                 />
                 <button
@@ -2716,6 +2737,21 @@ function App() {
                 >
                   Descargar registro completo · JSON
                 </button>
+              </>
+            ) : modal === "kairo" ? (
+              <>
+                <span className="eyebrow">NUEVO TRIPULANTE</span>
+                <h2>Sello de KAIRO obtenido</h2>
+                <p>KAIRO se une a la tripulación.</p>
+                <p>{KAIRO_TEXT}</p>
+                {!campaignSaved && <p role="alert">El navegador no permitió guardar el progreso. El sello se perderá al cerrar.</p>}
+                <p>Antes de empezar el desafío de VEGA puedes descargar esta partida.</p>
+                <div className="modal-actions">
+                  <button className="button" onClick={() => download("pgn")}>Descargar PGN</button>
+                  <button className="button" onClick={() => download("json")}>Descargar JSON</button>
+                </div>
+                <button className="button primary full" onClick={() => requestReset("azar")}>Ir al desafío de VEGA <ArrowRight size={18} /></button>
+                <button className="button secondary full" onClick={() => setModal("result")}>Ver resultado de la partida</button>
               </>
             ) : modal === "nyx" ? (
               <>
@@ -2827,11 +2863,11 @@ function App() {
     </div>
   );
 }
-function Rules({ variant, legacy }) {
+function Rules({ variant, legacy, legacyDice }) {
   if (variant === "mojado") return <WetRules />;
   if (variant === "volcan") return <VolcanoRules legacy={legacy} />;
   if (variant === "renacer") return <RenacerRules />;
-  if (variant === "azar") return <DiceRules />;
+  if (variant === "azar") return <DiceRules legacy={legacyDice} />;
   return (
     <div className="rules-content">
       {variant === "comecome" ? (
@@ -2941,13 +2977,6 @@ function Rules({ variant, legacy }) {
   );
 }
 
-function randomFace() {
-  const a = new Uint32Array(1);
-  do {
-    crypto.getRandomValues(a);
-  } while (a[0] >= 4294967292);
-  return (a[0] % 6) + 1;
-}
 function Die({ face, rolling = false }) {
   const positions = {
     1: [4],
@@ -2980,6 +3009,7 @@ function Die({ face, rolling = false }) {
   );
 }
 function DiceTray({
+  onNewRules,
   game,
   started,
   myTurn,
@@ -2992,12 +3022,19 @@ function DiceTray({
   const d = game.dice,
     waiting = d.phase === "roll",
     face = d.face;
+  const faces = availableDiceFaces(game), legacy = diceVersion(game) === 1;
   return (
     <section className="panel-card dice-panel">
       <div className="panel-heading">
         <h2>
           <Dices size={17} /> El dado del destino
         </h2>
+      </div>
+      <div className="dice-progression" role="status">
+        {legacy ? <>
+          <p>Reglas anteriores: dado completo durante toda la partida.</p>
+          <button className="text-button" onClick={onNewRules}>Empezar con reglas nuevas</button>
+        </> : <p><strong>Jugada completa {game.diceFullmove}</strong> · Caras disponibles: {faces.join(", ")}</p>}
       </div>
       <div className="dice-stage">
         <Die face={rolling ? null : face} rolling={rolling} />
@@ -3071,10 +3108,11 @@ function DiceTray({
         {Object.entries(DICE_EFFECTS).map(([n, e]) => (
           <button
             key={n}
-            title={`${n}: ${e.title}`}
+            title={`${n}: ${e.title}${faces.includes(Number(n)) ? "" : " · Retirada"}`}
+            disabled={!faces.includes(Number(n))}
             type="button"
             tabIndex={-1}
-            className={Number(n) === face ? "active" : ""}
+            className={!faces.includes(Number(n)) ? "dice-retired" : Number(n) === face ? "active" : ""}
           >
             <span>{["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"][n]}</span>
             <small>
@@ -3100,7 +3138,7 @@ function DiceTray({
             <span>
               {game.rolls.slice(-8).map((r, i) => (
                 <b
-                  title={`${r.color === "w" ? "Blancas" : "Negras"} · ${r.face}`}
+                  title={`${r.color === "w" ? "Blancas" : "Negras"} · ${r.face}${r.fullmove ? ` · Jugada completa ${r.fullmove} · Caras: ${r.faces.join(", ")}` : ""}`}
                   className={r.color}
                   key={i}
                 >
@@ -3110,15 +3148,23 @@ function DiceTray({
             </span>
           </>
         ) : (
-          <>Seis caras equiprobables · Sin tiradas elegidas</>
+          <>{faces.length} caras equiprobables · Sin tiradas elegidas</>
         )}
       </div>
     </section>
   );
 }
-function DiceRules() {
+function DiceRules({ legacy }) {
   return (
     <div className="rules-content dice-rules">
+      <div className="rules-note">
+        <Dices size={18} />
+        <div>
+          {legacy && <p><strong>Esta partida usa reglas anteriores: las seis caras siguen disponibles.</strong> Empieza una nueva para usar el dado progresivo.</p>}
+          <p><strong>Dado progresivo para nuevas partidas:</strong> jugadas 1–24: 1, 2, 3, 4, 5, 6; 25–29: 1, 2, 3, 4, 5; 30–34: 1, 2, 3, 4; desde la 35: solo 1, 2 y 3.</p>
+          <p>Una jugada completa incluye el turno principal de blancas y el de negras. Los movimientos extra y la respuesta forzada del 3 no consumen un turno principal adicional. El cambio se aplica antes de la nueva tirada de blancas; nunca cancela una tirada aceptada.</p>
+        </div>
+      </div>
       <p className="dice-rules-intro">
         Gana por jaque mate. Antes de tu turno, tira el dado y aplica su efecto.
         Tu rey nunca puede quedar en jaque tras tu movimiento.
@@ -3167,8 +3213,9 @@ function DiceRules() {
         <Cpu size={18} />
         <p>
           VEGA usa Stockfish con un adaptador experimental que respeta la tirada
-          y las extracciones. No es soporte nativo de dados ni calcula todas las
-          probabilidades futuras. La evaluación de análisis es solo orientativa.
+          y las extracciones. En los nodos de azar que explora, promedia solo las caras
+          disponibles con igual probabilidad; la búsqueda es limitada y no es
+          soporte nativo de dados. La evaluación numérica de análisis no está disponible.
         </p>
       </div>
       <p className="rules-small">

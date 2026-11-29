@@ -10,6 +10,8 @@ export const VIDEOS = [
   "/videos/intro-arca-vertical.mp4",
   "/videos/nyx-reclutada-horizontal.mp4",
   "/videos/nyx-reclutada-vertical.mp4",
+  "/cinematics/KAIRO-presenta-a-VEGA-horizontal.mp4",
+  "/cinematics/KAIRO-presenta-a-VEGA-vertical.mp4",
 ];
 let status: OfflineStatus = "unsupported";
 let detail = "";
@@ -61,7 +63,10 @@ async function videoOk(path: string) {
 
 async function verify(): Promise<string[]> {
   const page = await withTimeout(fetch("/", { cache: "no-store" }), 15000);
-  if (!page.ok) throw new Error("no se pudo guardar la pantalla del juego");
+  if (!page.ok || !(page.headers.get("content-type") || "").includes("text/html")) throw new Error("no se pudo guardar la pantalla del juego");
+  // fetch() can resolve before Workbox's asynchronous cache write finishes.
+  // Await our verified copy so first-time preparation doesn't report a false miss.
+  await (await caches.open("ec-pages")).put("/", page);
   const urls = await cachedPaths();
   const need: [string, (p: string) => boolean][] = [
     ["motor", (p) => p === "/wasm/fairy-stockfish.wasm"],
@@ -77,7 +82,9 @@ async function verify(): Promise<string[]> {
     if (await videoOk(v)) continue;
     try {
       const r = await withTimeout(fetch(v), 30000);
-      await r.arrayBuffer();
+      if (r.status === 200 && (r.headers.get("content-type") || "").includes("video/mp4")) {
+        await withTimeout((await caches.open("ec-videos-v2")).put(v, r), 30000);
+      }
     } catch {
       /* checked below */
     }

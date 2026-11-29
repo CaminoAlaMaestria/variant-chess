@@ -1,5 +1,6 @@
+import { diceProgressProblem } from "./dice-progress.js";
 import { validateFen } from "chess.js";
-import { boardFromFen, RESERVE_TYPES } from "./rules.js";
+import { boardFromFen, RESERVE_TYPES, validDiceReplay } from "./rules.js";
 import { volcanoProblem, volcanoVersion } from "./volcano.js";
 export const SESSION_KEY = "nexo-session-v1";
 const variants = [
@@ -181,6 +182,8 @@ export function validSessionGame(g) {
       return false;
   }
   if (g.variant === "azar") {
+    if (diceProgressProblem(g)) return false;
+    try { if (!validDiceReplay(g)) return false; } catch { return false; }
     const d = g.dice;
     if (
       !d ||
