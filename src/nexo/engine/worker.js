@@ -1,7 +1,9 @@
+import { assertDiceProgress, availableDiceFaces } from "../dice-progress.js";
 // Runs Fairy-Stockfish 14 (WebAssembly) in the browser. Same logic as the
 // original server.js: one fresh engine run per request, same depth/time/skill.
 import FairyStockfish from "./fairy-stockfish.js";
 import {
+  rollDice,
   legalMoves,
   applyMove,
   material,
@@ -101,6 +103,13 @@ function adaptedMove(state, hint, level) {
   function search(s, d, a, b) {
     if (d === 0 || s.result || ++nodes > maxNodes || Date.now() >= deadline)
       return evaluate(s, color);
+    if (s.variant === "azar" && s.dice.phase === "roll") {
+      // Chance nodes: enumerate EVERY eligible face with equal weight. Never
+      // alpha-beta prune a partial expectation; the resource limit only shortens
+      // descendant searches, not the set or probability of possible outcomes.
+      const faces = availableDiceFaces(s);
+      return faces.reduce((sum, face) => sum + search(rollDice(s, face), d - 1, -Infinity, Infinity), 0) / faces.length;
+    }
     const ms = legalMoves(s).sort((a, b) => Number(!!b.captured) - Number(!!a.captured));
     let best = s.turn === color ? -Infinity : Infinity;
     for (const m of ms) {
@@ -264,6 +273,7 @@ async function move({ state, level = 2 }) {
     throw new Error("Posición no válida");
   if (["volcan", "mojado"].includes(state.variant) && !validSessionGame({ ...state, history: [], positions: [] }))
     throw new Error("Terreno o piezas eliminadas no válidos");
+  if (state.variant === "azar") assertDiceProgress(state);
   const legal = legalMoves(state),
     moves = legal.map(uci);
   if (!moves.length) return { move: null };
@@ -284,25 +294,13 @@ async function move({ state, level = 2 }) {
       experimental: true,
     };
   }
-  if (state.variant === "azar" && state.dice?.phase === "remove") {
-    let best = -Infinity,
-      choice = legal[0];
-    for (const m of legal) {
-      const next = applyMove(state, m, true);
-      let value;
-      if (next.result) value = evaluate(next, state.turn);
-      else {
-        const sc = (await engine({ fen: next.fen, variant: "azar", level: Math.min(level, 2) }))
-          .score;
-        value = sc?.type === "mate" ? (sc.value > 0 ? -90000 : 90000) : -(sc?.value || 0);
-      }
-      value += level === 1 ? Math.random() * 240 : 0;
-      if (value > best) {
-        best = value;
-        choice = m;
-      }
-    }
-    return { move: uci(choice), engine: "Stockfish + adaptador de dados", experimental: true };
+  if (state.variant === "azar") {
+    const out = await engine({ fen: state.fen, variant: "azar", level,
+      moves: state.dice.phase === "remove" ? undefined : moves });
+    const mv = adaptedMove({ ...state, history: [], positions: [] }, out.move, level);
+    if (!moves.includes(mv)) throw new Error("El adaptador de Azar no devolvió una acción legal.");
+    // Classical engine scores/PV are not Azar evaluations: do not expose them.
+    return { move: mv, engine: "Stockfish + adaptador de dados", experimental: true };
   }
   if (state.variant === "renacer") {
     const boardMoves = legal.filter((m) => m.kind !== "drop").map(uci);
@@ -341,6 +339,7 @@ self.onmessage = async ({ data }) => {
       const { fen, variant, state } = payload;
       if (typeof fen !== "string" || !["comecome", "correlativo", "azar", "renacer", "volcan", "mojado"].includes(variant))
         throw new Error("Posición no válida");
+      if (variant === "azar") throw new Error("Evaluación numérica de Azar no disponible: el análisis clásico no representa el dado progresivo. Usa el registro de tiradas y el balance material.");
       if (["volcan", "mojado"].includes(variant)) {
         if (!state || state.fen !== fen || state.variant !== variant || !validSessionGame({ ...state, history: [], positions: [] }))
           throw new Error("Falta el terreno válido para analizar esta posición");

@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from "react";
 
 // Full-screen video scene. The skip button is HTML, visible from the first instant,
 // and works while loading, on error and offline. Orientation is chosen once at mount.
-export default function Cinematic({ name, skipLabel, playLabel, fallback, onDone }) {
+export default function Cinematic({ name, skipLabel, playLabel, fallback, onDone, initiallyMuted = false, sourceBase }) {
   const ref = useRef(null);
   const doneRef = useRef(false);
   const [vertical] = useState(() => window.innerHeight > window.innerWidth);
   const reduced = useState(() => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)[0];
   const [state, setState] = useState(reduced ? "idle" : "loading"); // loading|playing|paused|idle|error
-  const [muted, setMuted] = useState(false);
-  const src = `/videos/${name}-${vertical ? "vertical" : "horizontal"}.mp4`;
+  const [muted, setMuted] = useState(initiallyMuted);
+  const src = `${sourceBase || `/videos/${name}`}-${vertical ? "vertical" : "horizontal"}.mp4`;
   const finish = () => {
     if (doneRef.current) return;
     doneRef.current = true;
@@ -20,9 +20,8 @@ export default function Cinematic({ name, skipLabel, playLabel, fallback, onDone
     const v = ref.current;
     if (!v) return;
     try {
-      v.muted = false;
+      v.muted = muted;
       await v.play();
-      setMuted(false);
     } catch {
       try {
         v.muted = true;
@@ -66,7 +65,7 @@ export default function Cinematic({ name, skipLabel, playLabel, fallback, onDone
       </button>
       {(state === "playing" || state === "paused") && (
         <div className="absolute flex gap-2" style={{ bottom: "max(12px, env(safe-area-inset-bottom))", left: "max(12px, env(safe-area-inset-left))" }}>
-          <button className={btn} onClick={() => (state === "playing" ? ref.current?.pause() : ref.current?.play())}>
+          <button className={btn} onClick={() => (state === "playing" ? ref.current?.pause() : play())}>
             {state === "playing" ? "Pausar" : "Reanudar"}
           </button>
           <button

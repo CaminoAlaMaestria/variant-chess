@@ -1,4 +1,5 @@
 import { Chess } from "chess.js";
+import { DICE_RULES_VERSION, diceVersion, diceFullmove, availableDiceFaces, assertDiceProgress } from "./dice-progress.js";
 import {
   freshVolcano,
   volcanoLegalMoves,
@@ -52,7 +53,7 @@ export function initial(variant = "comecome") {
     turn: "w",
     turnIndex: 0,
     remaining: variant === "azar" ? 0 : 1,
-    ...(variant === "azar" ? { dice: freshDice(), rolls: [] } : {}),
+    ...(variant === "azar" ? { dice: freshDice(), rolls: [], diceRulesVersion: DICE_RULES_VERSION, diceFullmove: 1 } : {}),
     ...(["renacer", "volcan"].includes(variant)
       ? { reserves: freshReserves() }
       : {}),
@@ -72,7 +73,7 @@ export function initial(variant = "comecome") {
             : variant === "renacer"
               ? "|" + reserveKey(freshReserves())
               : variant === "azar"
-                ? "|roll|0|0|0"
+                ? "|roll|0|0|0|rules=2|faces=6"
                 : "|0|1"),
     ],
   };
@@ -399,6 +400,7 @@ export function pgn(state, names = { w: "Blancas", b: "Negras" }) {
     Variant: state.variant === "comecome" ? "Antichess" : name,
     VariantName: name,
     PlyCount: String(state.history.length),
+    ...(state.variant === "azar" ? { DiceRulesVersion: String(diceVersion(state)), ...(diceVersion(state) === 2 ? { DiceFullmove: String(diceFullmove(state)) } : {}) } : {}),
   };
   let txt =
     Object.entries(tags)
@@ -421,11 +423,11 @@ export function pgn(state, names = { w: "Blancas", b: "Negras" }) {
   let prev = -1;
   for (const h of state.history) {
     if (h.turnIndex !== prev) {
-      txt += `\n${Math.floor(h.turnIndex / 2) + 1}${h.color === "w" ? "." : "..."} `;
+      txt += `\n${state.variant === "azar" && h.diceFullmoveBefore ? h.diceFullmoveBefore : Math.floor(h.turnIndex / 2) + 1}${h.color === "w" ? "." : "..."} `;
       prev = h.turnIndex;
     }
     if (state.variant === "azar")
-      txt += `{ Dado ${h.diceFace}${h.diceReply ? "; respuesta sin tirada" : ""}; ${h.step}/${h.budget}${h.fallback ? "; " + h.fallback : ""} } `;
+      txt += `{ ${h.diceFullmoveBefore ? "Jugada completa " + h.diceFullmoveBefore + "; " : ""}Dado ${h.diceFace}${h.diceReply ? "; respuesta sin tirada" : ""}; ${h.step}/${h.budget}${h.fallback ? "; " + h.fallback : ""} } `;
     txt +=
       h.kind === "remove"
         ? `{ Retira ${h.captured.toUpperCase()} en ${h.to}. FEN: ${h.fen} } `
@@ -517,6 +519,7 @@ function removalFen(state, at, turn = other(state.turn)) {
   );
 }
 export function diceLegalMoves(state) {
+  assertDiceProgress(state);
   if (state.result || state.dice?.phase === "roll") return [];
   const d = state.dice;
   if (d.phase === "remove") {
@@ -546,13 +549,14 @@ export function diceLegalMoves(state) {
   return ms;
 }
 export function rollDice(state, face) {
+  assertDiceProgress(state);
   if (
     state.variant !== "azar" ||
     state.result ||
     state.dice?.phase !== "roll" ||
     !Number.isInteger(face) ||
     face < 1 ||
-    face > 6
+    !availableDiceFaces(state).includes(face)
   )
     throw new Error("Tirada no válida");
   let next = {
@@ -561,6 +565,7 @@ export function rollDice(state, face) {
     dice: {
       phase: face === 6 ? "remove" : "move",
       face,
+      ...(diceVersion(state) === 2 ? { fullmove: diceFullmove(state), rulesVersion: 2 } : {}),
       roller: state.turn,
       reply: false,
       total: face === 2 ? 2 : 1,
@@ -573,6 +578,7 @@ export function rollDice(state, face) {
         color: state.turn,
         turnIndex: state.turnIndex,
         at: state.history.length,
+        ...(diceVersion(state) === 2 ? { fullmove: diceFullmove(state), rulesVersion: 2, faces: availableDiceFaces(state) } : {}),
       },
     ],
   };
@@ -599,6 +605,7 @@ export function rollDice(state, face) {
   return next;
 }
 export function applyDiceAction(state, input, fast = false) {
+  assertDiceProgress(state);
   const m =
     fast && typeof input !== "string"
       ? input
@@ -648,7 +655,16 @@ export function applyDiceAction(state, input, fast = false) {
     if (turn === state.turn) f[3] = "-";
     fen = f.join(" ");
   }
-  let next = { ...state, fen, turn, turnIndex, remaining, dice, result: null };
+  // Complete the BLACK roller's principal turn only after any forced reply.
+  const nextFullmove = diceVersion(state) === 2
+    ? diceFullmove(state) + (dice.phase === "roll" && d.roller === "b" ? 1 : 0)
+    : null;
+  if (nextFullmove !== null) {
+    const fields = fen.split(" "); fields[5] = String(nextFullmove); fen = fields.join(" ");
+  }
+  let next = { ...state, fen, turn, turnIndex, remaining, dice, result: null,
+    ...(nextFullmove !== null ? { diceFullmove: nextFullmove } : {}),
+  };
   const key =
     fen.split(" ").slice(0, 4).join(" ") +
     "|" +
@@ -658,7 +674,8 @@ export function applyDiceAction(state, input, fast = false) {
     "|" +
     remaining +
     "|" +
-    Number(dice.reply);
+    Number(dice.reply) +
+    (diceVersion(state) === 2 ? "|rules=2|faces=" + availableDiceFaces(next).length : "");
   next.positions = fast ? [] : [...state.positions, key];
   const chess = new Chess(fen);
   if (chess.isCheckmate())
@@ -696,6 +713,7 @@ export function applyDiceAction(state, input, fast = false) {
           nextTurn: turn,
           nextTurnIndex: turnIndex,
           diceFace: d.face,
+          ...(nextFullmove !== null ? { diceFullmoveBefore: state.diceFullmove, diceFullmoveAfter: nextFullmove, diceRulesVersion: 2 } : {}),
           diceReply: d.reply,
           roller: d.roller,
           fallback: d.fallback,
@@ -706,6 +724,10 @@ export function applyDiceAction(state, input, fast = false) {
 }
 export function rewindDice(state, length) {
   let s = initial("azar");
+  if (diceVersion(state) === 1) {
+    delete s.diceRulesVersion; delete s.diceFullmove;
+    s.positions = [s.fen.split(" ").slice(0, 4).join(" ") + "|roll|0|0|0"];
+  }
   for (const h of state.history.slice(0, length)) {
     if (s.dice.phase === "roll") s = rollDice(s, h.diceFace);
     s = applyDiceAction(s, h);
@@ -714,6 +736,29 @@ export function rewindDice(state, length) {
   if (s.dice.phase === "roll" && state.history[length])
     s = rollDice(s, state.history[length].diceFace);
   return s;
+}
+
+// Reconstruct v2 from the original position: reject silently edited counters/rolls.
+export function validDiceReplay(state) {
+  if (diceVersion(state) === 1) return true;
+  try {
+    assertDiceProgress(state);
+    let replay = initial("azar");
+    for (const h of state.history) {
+      if (replay.dice.phase === "roll") replay = rollDice(replay, h.diceFace);
+      replay = applyDiceAction(replay, uci(h));
+      const expected = replay.history.at(-1);
+      for (const key of ["before", "fen", "san", "diceFace", "diceReply", "roller", "turnIndex", "nextTurnIndex", "remaining", "diceRulesVersion", "diceFullmoveBefore", "diceFullmoveAfter"])
+        if (h[key] !== expected[key]) return false;
+      if (JSON.stringify(h.nextDice) !== JSON.stringify(expected.nextDice)) return false;
+    }
+    if (replay.dice.phase === "roll" && state.dice.phase !== "roll") replay = rollDice(replay, state.dice.face);
+    for (const key of ["fen", "turn", "turnIndex", "remaining", "diceFullmove"])
+      if (state[key] !== replay[key]) return false;
+    for (const key of ["dice", "rolls", "positions"])
+      if (JSON.stringify(state[key]) !== JSON.stringify(replay[key])) return false;
+    return true;
+  } catch { return false; }
 }
 
 // RENACER: a captured piece returns to its owner's reserve, not its capturer's.
