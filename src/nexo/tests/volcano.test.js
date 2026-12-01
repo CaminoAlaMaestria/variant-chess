@@ -24,6 +24,12 @@ import {
   volcanoPositionKey,
 } from "../volcano.js";
 import { validSessionGame } from "../session.js";
+// Existing terrain scenarios deliberately exercise a 3-ply interval (level 4 / old saves).
+function initialThree() {
+  const game = initial("volcan");
+  game.volcano = freshVolcano(3);
+  return game;
+}
 function pos(
   fen,
   holes = [],
@@ -35,24 +41,24 @@ function pos(
   Object.assign(reserves.w, white);
   Object.assign(reserves.b, black);
   return {
-    ...initial("volcan"),
+    ...initialThree(),
     fen,
     turn: fen.split(" ")[1],
     // next ply triggers an eruption (every 3rd move)
     turnIndex: fen.split(" ")[1] === "b" ? 5 : 2,
     reserves,
-    volcano: { ...freshVolcano(), melted: holes, eruptions },
+    volcano: { ...freshVolcano(3), melted: holes, eruptions },
   };
 }
 test("Initial Volcán has twenty normal moves and no missing squares", () => {
-  const s = initial("volcan");
+  const s = initialThree();
   assert.equal(legalMoves(s).length, 20);
   assert.deepEqual(s.volcano.melted, []);
   assert.equal(s.positions[0], volcanoPositionKey(s));
   assert.ok(validSessionGame(s));
 });
 test("An eruption occurs after every third move, alternating halves", () => {
-  let s = applyMove(initial("volcan"), "e2e4");
+  let s = applyMove(initialThree(), "e2e4");
   s = applyMove(s, "e7e5");
   assert.equal(s.volcano.eruptions, 0);
   s = applyVolcanoAction(s, "g1f3", false, "a4");
@@ -79,7 +85,7 @@ test("Phases change every six eruptions", () => {
   assert.equal(volcanoRanks(18).length, 8);
 });
 test("Melt candidates include occupied squares, exclude old holes and wrong ranks", () => {
-  let s = applyMove(initial("volcan"), "e2e4");
+  let s = applyMove(initialThree(), "e2e4");
   s = applyMove(s, "e7e5");
   assert.ok(meltCandidates(s).includes("e4"));
   assert.ok(!meltCandidates(s).includes("e5"));
@@ -91,13 +97,13 @@ test("Melt candidates include occupied squares, exclude old holes and wrong rank
   assert.ok(meltCandidates(s).every((x) => x[1] === "5"));
 });
 test("Real random eruption is recorded and selects one eligible square", () => {
-  const before = applyMove(applyMove(initial("volcan"), "e2e4"), "e7e5"),
+  const before = applyMove(applyMove(initialThree(), "e2e4"), "e7e5"),
     after = applyMove(before, "g1f3");
   assert.equal(after.volcano.melted.length, 1);
   assert.ok(meltCandidates(before).includes(after.history[2].eruption.square));
 });
 test("Melting a piece removes it and adds it to its own eliminated pool", () => {
-  let s = applyMove(applyMove(initial("volcan"), "e2e4"), "e7e5");
+  let s = applyMove(applyMove(initialThree(), "e2e4"), "e7e5");
   s = applyVolcanoAction(s, "g1f3", false, "e4");
   assert.equal(boardFromFen(s.fen)[index("e4")], null);
   assert.equal(s.reserves.w.p, 1);
@@ -106,7 +112,7 @@ test("Melting a piece removes it and adds it to its own eliminated pool", () => 
   assert.ok(validSessionGame(s));
 });
 test("Ordinary captures are also recoverable by the victim", () => {
-  let s = applyMove(initial("volcan"), "e2e4");
+  let s = applyMove(initialThree(), "e2e4");
   s = applyVolcanoAction(s, "d7d5", false, "a4");
   s = applyMove(s, "e4d5");
   assert.equal(s.reserves.b.p, 1);
@@ -162,7 +168,7 @@ test("Castling requires a solid corridor and terrain-aware transit safety", () =
   assert.equal(s.fen.split(" ")[2], "-");
 });
 test("Orthodox moves agree with chess.js on 80 no-lava positions", () => {
-  let s = initial("volcan"),
+  let s = initialThree(),
     seed = 42;
   for (let i = 0; i < 80; i++) {
     const normal = new Chess(s.fen)
@@ -223,7 +229,7 @@ test("The eruption is adjudicated before mate, and can cut a checking line", () 
   assert.equal(s.result, null);
 });
 test("Emergency substitution is available only with zero ordinary moves", () => {
-  let s = initial("volcan");
+  let s = initialThree();
   s.reserves.w.n = 1;
   assert.ok(legalMoves(s).every((m) => m.kind !== "swap"));
   s = pos("7k/8/8/8/8/8/8/R6K w - - 0 1", ["a2", "b1", "g1", "g2", "h2"], {
@@ -260,7 +266,7 @@ test("Bare kings are not an insufficient-material draw in a volcano", () => {
   assert.equal(s.result, null);
 });
 test("Undo and deterministic replay restore the recorded terrain and pools", () => {
-  let s = applyMove(applyMove(initial("volcan"), "e2e4"), "e7e5");
+  let s = applyMove(applyMove(initialThree(), "e2e4"), "e7e5");
   s = applyVolcanoAction(s, "g1f3", false, "e4");
   s = applyMove(s, "b8c6");
   const replay = rewindVolcano(s, 4);
@@ -272,7 +278,7 @@ test("Undo and deterministic replay restore the recorded terrain and pools", () 
   assert.equal(before.reserves.w.p, 0);
 });
 test("Search simulation does not roll a random eruption or mutate original state", () => {
-  const s = applyMove(applyMove(initial("volcan"), "e2e4"), "e7e5"),
+  const s = applyMove(applyMove(initialThree(), "e2e4"), "e7e5"),
     raw = JSON.stringify(s);
   const next = applyMove(s, "g1f3", true);
   assert.deepEqual(next.volcano.melted, []);
@@ -280,7 +286,7 @@ test("Search simulation does not roll a random eruption or mutate original state
   assert.equal(JSON.stringify(s), raw);
 });
 test("Export and session preserve lava events and detect occupied melted squares", () => {
-  let s = applyMove(applyMove(initial("volcan"), "e2e4"), "e7e5");
+  let s = applyMove(applyMove(initialThree(), "e2e4"), "e7e5");
   s = applyVolcanoAction(s, "g1f3", false, "e4");
   assert.match(pgn(s), /Variant "El suelo es lava"/);
   assert.match(pgn(s), /Erupción 1: e4/);
@@ -302,7 +308,7 @@ test("In check there is no emergency substitution: it is mate", () => {
   assert.equal(volcanoOutcome(s).winner, "b");
 });
 test("Eruption frequency can be every 5 moves", () => {
-  let s = initial("volcan");
+  let s = initialThree();
   s.volcano = freshVolcano(5);
   for (const m of ["e2e4", "e7e5", "g1f3"]) s = applyMove(s, m);
   assert.equal(s.volcano.eruptions, 0);
