@@ -76,6 +76,8 @@ import {
 } from "./rules.js";
 import {
   freshVolcano,
+  eruptionEveryForLevel,
+  configureVolcanoForLevel,
   volcanoPhase,
   volcanoRanks,
   volcanoHalf,
@@ -281,8 +283,7 @@ function App() {
     [removal, setRemoval] = useState(null),
     [swapPiece, setSwapPiece] = useState(null),
     [showDanger, setShowDanger] = useState(false),
-    [hoverSquare, setHoverSquare] = useState(null),
-    [lavaEvery, setLavaEvery] = useState(saved?.game?.volcano?.every || 3);
+    [hoverSquare, setHoverSquare] = useState(null);
   const diceTimer = useRef(null);
   // Video scenes ("intro" replay or "nyx" recruitment) freeze clocks, bot and input.
   const [cinema, setCinema] = useState(null);
@@ -589,6 +590,11 @@ function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [isAnalysis, game.history.length]);
+  // The interval follows difficulty only before a new game starts.
+  useEffect(() => {
+    if (recovering) return;
+    setGame((g) => configureVolcanoForLevel(g, level, mode, started));
+  }, [level, mode, started, game.variant, recovering]);
   function reset(v = game.variant) {
     requestId.current++;
     setLavaFx(null);
@@ -599,7 +605,7 @@ function App() {
     setRemoval(null);
     {
       const fresh = initial(v);
-      if (v === "volcan") fresh.volcano = freshVolcano(lavaEvery);
+      if (v === "volcan") fresh.volcano = freshVolcano(eruptionEveryForLevel(level, mode));
       setGame(fresh);
     }
     setStarted(false);
@@ -627,6 +633,7 @@ function App() {
       );
       return;
     }
+    setGame((g) => configureVolcanoForLevel(g, level, mode, started));
     setClocks({ w: time * 60, b: time * 60 });
     setStarted(true);
     setEngineError("");
@@ -1702,7 +1709,7 @@ function App() {
                       <strong>
                         {last?.eruption
                           ? `La lava consumió ${last.eruption.square}.`
-                          : `Cada ${game.volcano?.every || 3} jugadas, una erupción.`}
+                          : "Cada cierto número de movimientos, sale lava de algunas casillas."}
                       </strong>{" "}
                       {last?.eruption?.piece
                         ? `${last.eruption.piece.type === "k" ? "Rey" : PIECE_NAMES[last.eruption.piece.type]} ${last.eruption.piece.color === "w" ? "blanco" : "negro"} perdido. `
@@ -1793,13 +1800,6 @@ function App() {
                   turn={displayTurn}
                   mustSwap={mustSwap && !isAnalysis}
                   untilLava={untilLava}
-                  every={game.volcano?.every || 3}
-                  canChangeEvery={!game.history.length}
-                  setEvery={(n) => {
-                    setLavaEvery(n);
-                    if (!game.history.length)
-                      setGame((g) => ({ ...g, volcano: { ...g.volcano, every: n } }));
-                  }}
                 />
               )}
               {isRenacer && !isAnalysis && (
@@ -3459,9 +3459,6 @@ function VolcanoPanel({
   turn,
   mustSwap,
   untilLava,
-  every,
-  canChangeEvery,
-  setEvery,
 }) {
   const phase = volcanoPhase(terrain.eruptions),
     rows = volcanoRanks(terrain.eruptions);
@@ -3569,21 +3566,6 @@ function VolcanoPanel({
           </small>
         </div>
       )}
-      <div className="lava-every" role="group" aria-label="Frecuencia de la lava">
-        <span>Erupción cada</span>
-        {[3, 5].map((n) => (
-          <button
-            key={n}
-            type="button"
-            className={every === n ? "active" : ""}
-            aria-pressed={every === n}
-            onClick={() => setEvery(n)}
-            title={canChangeEvery ? "" : "Se aplicará en la próxima partida"}
-          >
-            {n} jugadas
-          </button>
-        ))}
-      </div>
       <label className="terrain-toggle">
         <input type="checkbox" checked={showDanger} onChange={toggleDanger} />
         Mostrar zona de erupción<span>●</span>
@@ -3614,10 +3596,11 @@ function VolcanoRules({ legacy }) {
       <div>
         <span>01</span>
         <section>
-          <h3>Una erupción cada 3 o 5 jugadas (tú eliges).</h3>
+          <h3>La lava aparece periódicamente.</h3>
           <p>
-            Cada tres (o cinco) movimientos se derrite una casilla aleatoria que siga
-            intacta. Las erupciones alternan mitades del tablero: una en las
+            Cada cierto número de movimientos, sale lava de algunas casillas.
+            En cada erupción se derrite una casilla aleatoria que siga intacta.
+            Las erupciones alternan mitades del tablero: una en las
             filas 1–4 y la siguiente en las filas 5–8. Erupciones 1–6: filas 4 y
             5; 7–12: filas 3–6; 13–18: filas 2–7; desde la 19: cualquier fila.
             Dos jugadas antes de cada erupción se avisa de la fila amenazada para que puedas

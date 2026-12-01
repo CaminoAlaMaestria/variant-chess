@@ -40,7 +40,7 @@ export function freshVolcano(every = ERUPTION_EVERY) {
     melted: [],
     eruptions: 0,
     last: null,
-    every: every === 5 ? 5 : 3,
+    every: everyOf(every),
     rulesVersion: VOLCANO_RULES_VERSION,
   };
 }
@@ -57,6 +57,7 @@ export function volcanoVersion(v) {
 export function volcanoProblem(v) {
   const version = volcanoVersion(v);
   if (version === null) return "Versión de reglas desconocida.";
+  if (v?.every !== undefined && ![3, 4, 5].includes(v.every)) return "Frecuencia de lava no válida.";
   if (version === 1) return "";
   if (v.melted.length > MAX_LAVA) return "Hay más de 10 casillas con lava.";
   const per = {};
@@ -103,12 +104,25 @@ function candidatesV2(v) {
 export function volcanoPhase(eruptions) {
   return Math.min(3, Math.floor(eruptions / 6));
 }
-// Lava erupts after every 3rd move (ply). turnIndex counts plies already played.
-export const ERUPTION_EVERY = 3;
-export const ERUPTION_OPTIONS = [3, 5];
+// turnIndex counts individual moves (plies), not White+Black pairs.
+// New games: levels 1/2 -> 5, level 3 -> 4, level 4 -> 3.
+// Local two-player mode has no bot difficulty, so uses the default of 5.
+export const ERUPTION_EVERY = 5;
+export function eruptionEveryForLevel(level = 2, mode = "bot") {
+  return mode === "local" ? 5 : level === 4 ? 3 : level === 3 ? 4 : 5;
+}
+// Only pre-game setup may change the interval. Running/finished histories keep
+// their saved interval; undo and analysis must never infer it from today's UI.
+export function configureVolcanoForLevel(state, level, mode, started = false) {
+  if (state.variant !== "volcan" || started || state.result || state.history.length || state.turnIndex !== 0)
+    return state;
+  const every = eruptionEveryForLevel(level, mode);
+  return state.volcano.every === every ? state : { ...state, volcano: { ...state.volcano, every } };
+}
 // Lava warning is shown this many plies before the eruption.
 export const WARNING_PLIES = 2;
-const everyOf = (every) => (every === 5 ? 5 : ERUPTION_EVERY);
+// Pre-frequency saves implicitly used 3: preserve them rather than migrating.
+const everyOf = (every) => ([3, 4, 5].includes(every) ? every : 3);
 export function eruptsAfter(turnIndex, every) {
   return (turnIndex + 1) % everyOf(every) === 0;
 }
@@ -624,7 +638,7 @@ export function applyVolcanoAction(
 }
 export function rewindVolcano(state, length) {
   let g = initial("volcan");
-  g.volcano = freshVolcano(state.volcano?.every);
+  g.volcano = freshVolcano(everyOf(state.volcano?.every));
   if (volcanoVersion(state.volcano) === 1) delete g.volcano.rulesVersion;
   else g.volcano.rulesVersion = state.volcano.rulesVersion;
   for (const h of state.history.slice(0, length))
