@@ -5595,3 +5595,21 @@ select:disabled {
 .dice-progression { padding: 10px 14px; margin-bottom: 10px; border-radius: 10px; background: var(--surface, #1a211b); font-size: .85rem; }
 .dice-progression p { margin: 0 0 6px; line-height: 1.55; }
 .dice-legend .dice-retired { opacity: .35; text-decoration: line-through; cursor: not-allowed; }
+
+/* ---- Móvil: botón de dado justo debajo de "Turno de…" (sin hacer scroll) ---- */
+.mobile-roll {
+  display: none;
+}
+@media (max-width: 760px) {
+  .mobile-roll {
+    display: flex;
+    width: 100%;
+    height: 46px;
+    margin: 10px 0 4px;
+    font-size: 13px;
+  }
+  /* El mismo botón existe en el panel del dado; en móvil se usa solo el de arriba. */
+  .dice-panel .roll-button {
+    display: none;
+  }
+}
