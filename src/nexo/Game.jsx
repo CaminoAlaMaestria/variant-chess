@@ -643,6 +643,14 @@ function App() {
         : `${variant.character} está listo. ¡Buena partida!`,
     );
   }
+  // Móvil: al empezar la partida, centra el tablero en pantalla para que se vea entero.
+  const boardColumnRef = useRef(null);
+  useEffect(() => {
+    if (!started || typeof window === "undefined") return;
+    if (!window.matchMedia("(max-width: 760px)").matches) return;
+    const frame = boardColumnRef.current?.querySelector(".board-frame");
+    frame?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [started]);
   function chooseReserve(color, piece) {
     if (!activeGame || !myTurn || busy || color !== game.turn) return;
     if (isVolcan) {
@@ -1265,7 +1273,7 @@ function App() {
             </button>
           </div>
           <div className="game-layout">
-            <section className="board-column">
+            <section className="board-column" ref={boardColumnRef}>
               {!isRunning && (
                 <button
                   className="button primary board-start"
@@ -1625,6 +1633,21 @@ function App() {
                     `Jugada completa ${reviewed?.diceFullmoveAfter || 1} · Caras disponibles: ${availableDiceFaces({diceRulesVersion: 2, diceFullmove: reviewed?.diceFullmoveAfter || 1}).join(", ")}`}
                   {reviewed && ` · Tirada ${reviewed.diceFace}${reviewed.diceReply ? " · Respuesta forzada" : ""}${reviewed.diceFullmoveBefore ? ` (jugada completa ${reviewed.diceFullmoveBefore})` : ""}`}
                 </p>
+              )}
+              {waitingRoll && activeGame && !game.result && (
+                <button
+                  className="button primary roll-button mobile-roll"
+                  onClick={throwDie}
+                  disabled={!started || !myTurn || rolling || busy}
+                >
+                  <Dices size={18} />
+                  {rolling
+                    ? "Lanzando…"
+                    : myTurn
+                      ? "Tirar dado"
+                      : `${playerName(game.turn)} va a tirar`}
+                  <ArrowRight size={16} />
+                </button>
               )}
               {isAnalysis && (
                 <div className="replay-controls">
