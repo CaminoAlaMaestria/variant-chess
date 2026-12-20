@@ -2,7 +2,8 @@ import { diceVersion, availableDiceFaces, randomDiceFace } from "./dice-progress
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import Cinematic from "./Cinematic.jsx";
 import { INTRO, NYX_SCENE, NYX_TEXT, KAIRO_SCENE, KAIRO_TEXT } from "./scenes";
-import { loadCampaign, saveCampaign, isNyxWin, recruitNyx, isKairoWin, recruitKairo, WORLD_1_ORDER } from "./campaign.js";
+import { loadCampaign, saveCampaign, isNyxWin, recruitNyx, isKairoWin, recruitKairo, WORLD_1_ORDER, lockFor, recruitCharacter, botWinCharacter } from "./campaign.js";
+import IrisScene, { nextIrisLine } from "./IrisScene.jsx";
 import {
   Swords,
   Activity,
@@ -287,6 +288,7 @@ function App() {
   const diceTimer = useRef(null);
   // Video scenes ("intro" replay or "nyx" recruitment) freeze clocks, bot and input.
   const [cinema, setCinema] = useState(null);
+  const [irisScene, setIrisScene] = useState(null);
   const [campaign, setCampaign] = useState(() => loadCampaign(window.localStorage));
   const [campaignSaved, setCampaignSaved] = useState(true);
   const prevResult = useRef(game.result);
@@ -544,13 +546,16 @@ function App() {
       setRolling(false);
       const fresh = isNyxWin({ prevResult: prevResult.current, result: game.result, mode, variant: game.variant, human });
       const kairo = isKairoWin({ prevResult: prevResult.current, result: game.result, mode, variant: game.variant, human, started, isAnalysis, historyLength: game.history.length });
-      const rec = kairo ? recruitKairo(campaign) : fresh ? recruitNyx(campaign) : null;
+      const rival = !kairo && !fresh ? botWinCharacter({ prevResult: prevResult.current, result: game.result, mode, variant: game.variant, human, started, isAnalysis, historyLength: game.history.length }) : null;
+      const rec = kairo ? recruitKairo(campaign) : fresh ? recruitNyx(campaign) : rival ? recruitCharacter(campaign, rival) : null;
       if (rec?.granted) {
         // Save before showing the scene; keep the seal in memory even if storage fails.
         setCampaignSaved(saveCampaign(window.localStorage, rec.campaign));
         setCampaign(rec.campaign);
         setModal(null);
-        setCinema(kairo ? "kairo" : "nyx");
+        if (kairo || fresh) setCinema(kairo ? "kairo" : "nyx");
+        else if (rival === "iris") setIrisScene(nextIrisLine());
+        else setModal("result");
       } else setModal("result");
     }
     prevResult.current = game.result;
@@ -620,6 +625,11 @@ function App() {
     setClocks({ w: time * 60, b: time * 60 });
     setReview(-1);
   }
+  const lockTitle = (v) => {
+    const lock = mode === "bot" ? lockFor(campaign, v) : null;
+    return lock ? "Gana antes a " + lock.name : undefined;
+  };
+  const lockedVariant = (v) => !!lockTitle(v);
   function requestReset(v = game.variant) {
     if (isRunning && game.history.length) {
       setPending(v);
@@ -1172,10 +1182,12 @@ function App() {
             <button
               className={
                 "variant-card correlated " +
-                (game.variant === "correlativo" ? "chosen" : "")
+                (game.variant === "correlativo" ? "chosen" : "") +
+                (lockedVariant("correlativo") ? " locked" : "")
               }
+              title={lockTitle("correlativo")}
               onClick={() =>
-                game.variant !== "correlativo" && requestReset("correlativo")
+                game.variant !== "correlativo" && !lockedVariant("correlativo") && requestReset("correlativo")
               }
             >
               <span className="variant-symbol">
@@ -1199,9 +1211,10 @@ function App() {
             </button>
             <button
               className={
-                "variant-card dice-variant " + (isDice ? "chosen" : "")
+                "variant-card dice-variant " + (isDice ? "chosen" : "") + (lockedVariant("azar") ? " locked" : "")
               }
-              onClick={() => !isDice && requestReset("azar")}
+              title={lockTitle("azar")}
+              onClick={() => !isDice && !lockedVariant("azar") && requestReset("azar")}
             >
               <span className="variant-symbol">
                 <Dices size={25} strokeWidth={1.6} />
@@ -1218,9 +1231,10 @@ function App() {
             </button>
             <button
               className={
-                "variant-card renacer-variant " + (isRenacer ? "chosen" : "")
+                "variant-card renacer-variant " + (isRenacer ? "chosen" : "") + (lockedVariant("renacer") ? " locked" : "")
               }
-              onClick={() => !isRenacer && requestReset("renacer")}
+              title={lockTitle("renacer")}
+              onClick={() => !isRenacer && !lockedVariant("renacer") && requestReset("renacer")}
             >
               <span className="variant-symbol">
                 <RefreshCcw size={24} strokeWidth={1.6} />
@@ -1236,8 +1250,9 @@ function App() {
               </span>
             </button>
             <button
-              className={"variant-card wet-variant " + (isWet ? "chosen" : "")}
-              onClick={() => !isWet && requestReset("mojado")}
+              className={"variant-card wet-variant " + (isWet ? "chosen" : "") + (lockedVariant("mojado") ? " locked" : "")}
+              title={lockTitle("mojado")}
+              onClick={() => !isWet && !lockedVariant("mojado") && requestReset("mojado")}
             >
               <span className="variant-symbol">
                 <Droplets size={24} strokeWidth={1.6} />
@@ -1254,9 +1269,10 @@ function App() {
             </button>
             <button
               className={
-                "variant-card volcano-variant " + (isVolcan ? "chosen" : "")
+                "variant-card volcano-variant " + (isVolcan ? "chosen" : "") + (lockedVariant("volcan") ? " locked" : "")
               }
-              onClick={() => !isVolcan && requestReset("volcan")}
+              title={lockTitle("volcan")}
+              onClick={() => !isVolcan && !lockedVariant("volcan") && requestReset("volcan")}
             >
               <span className="variant-symbol">
                 <Mountain size={24} strokeWidth={1.6} />
@@ -2463,6 +2479,9 @@ function App() {
           {toast}
         </div>
       )}
+      {irisScene !== null && (
+        <IrisScene line={irisScene} onClose={() => { setIrisScene(null); setModal("result"); }} />
+      )}
       {cinema && (
         <Cinematic
           key={cinema}
@@ -2773,7 +2792,7 @@ function App() {
                   <button className="button" onClick={() => download("pgn")}>Descargar PGN</button>
                   <button className="button" onClick={() => download("json")}>Descargar JSON</button>
                 </div>
-                <button className="button primary full" onClick={() => requestReset("azar")}>Ir al desafío de VEGA <ArrowRight size={18} /></button>
+                <button className="button primary full" disabled={lockedVariant("azar")} onClick={() => requestReset("azar")}>Ir al desafío de VEGA <ArrowRight size={18} /></button>
                 <button className="button secondary full" onClick={() => setModal("result")}>Ver resultado de la partida</button>
               </>
             ) : modal === "nyx" ? (
